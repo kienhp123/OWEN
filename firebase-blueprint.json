@@ -259,6 +259,61 @@
         }
       },
       "required": ["code", "title", "notes", "createdBy", "createdAt", "updatedAt"]
+    },
+    "WeeklyPlan": {
+      "title": "WeeklyPlan",
+      "description": "Weekly focus, goals, and blockers notes for the company general plan or an individual team member plan.",
+      "type": "object",
+      "properties": {
+        "scope": {
+          "type": "string",
+          "enum": ["general", "member"]
+        },
+        "weekKey": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 8,
+          "pattern": "^\\d{4}-W(0[1-9]|[1-4]\\d|5[0-3])$"
+        },
+        "memberId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "ownerEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "focus": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "goals": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "blockers": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedByName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["scope", "weekKey", "memberId", "ownerEmail", "focus", "goals", "blockers", "updatedBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -285,6 +340,10 @@
     "/taskCatalog/{templateId}": {
       "schema": { "$ref": "#/entities/TaskTemplate" },
       "description": "Standard task catalog managed by Admin."
+    },
+    "/weeklyPlans/{planId}": {
+      "schema": { "$ref": "#/entities/WeeklyPlan" },
+      "description": "Weekly plan focus notes for general company plan and per-member personal plans."
     }
   }
 }

@@ -4,12 +4,14 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -26,6 +28,8 @@ import {
   TaskStatus,
   TaskTemplate,
   UserRole,
+  WeeklyPlan,
+  WeeklyPlanScope,
   WorkspaceData,
 } from '../types';
 import {
@@ -35,6 +39,8 @@ import {
   OperationType,
 } from '../firebase';
 import {
+  buildGeneralPlanDocId,
+  buildMemberPlanDocId,
   formatProjectTaskCode,
   generateId,
   getTodayISO,
@@ -1194,5 +1200,145 @@ export async function syncCatalogAndTaskCodes(
     return { updatedProjects, updatedTasks, updatedCatalog };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'taskCatalog');
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/*                               Weekly Plans                                 */
+/* -------------------------------------------------------------------------- */
+
+function mapWeeklyPlanDoc(id: string, data: Record<string, unknown>): WeeklyPlan {
+  const createdAt =
+    data.createdAt && typeof (data.createdAt as { toDate?: () => Date }).toDate === 'function'
+      ? (data.createdAt as { toDate: () => Date }).toDate().toISOString()
+      : undefined;
+  const updatedAt =
+    data.updatedAt && typeof (data.updatedAt as { toDate?: () => Date }).toDate === 'function'
+      ? (data.updatedAt as { toDate: () => Date }).toDate().toISOString()
+      : undefined;
+
+  return {
+    id,
+    scope: (data.scope === 'general' ? 'general' : 'member') as WeeklyPlanScope,
+    weekKey: String(data.weekKey || ''),
+    memberId: String(data.memberId || ''),
+    ownerEmail: String(data.ownerEmail || ''),
+    focus: String(data.focus || ''),
+    goals: String(data.goals || ''),
+    blockers: String(data.blockers || ''),
+    updatedBy: String(data.updatedBy || ''),
+    updatedByName: data.updatedByName ? String(data.updatedByName) : undefined,
+    createdAt,
+    updatedAt,
+  };
+}
+
+export function subscribeWeeklyPlansForWeek(
+  weekKey: string,
+  onData: (plans: WeeklyPlan[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const path = 'weeklyPlans';
+  const q = query(
+    collection(db, path),
+    where('weekKey', '==', weekKey),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list = snapshot.docs.map((d) =>
+        mapWeeklyPlanDoc(d.id, d.data() as Record<string, unknown>)
+      );
+      onData(list);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (e) {
+        if (onError && e instanceof Error) onError(e);
+        else throw e;
+      }
+    }
+  );
+}
+
+export async function saveGeneralWeeklyPlanDoc(params: {
+  weekKey: string;
+  focus: string;
+  goals: string;
+  blockers: string;
+  updatedBy: string;
+  updatedByName: string;
+}): Promise<void> {
+  const docId = buildGeneralPlanDocId(params.weekKey);
+  const path = `weeklyPlans/${docId}`;
+  const ref = doc(db, 'weeklyPlans', docId);
+  try {
+    const existingSnap = await getDoc(ref);
+    const sharedFields = {
+      ownerEmail: '',
+      focus: trimStr(params.focus, 1500),
+      goals: trimStr(params.goals, 1500),
+      blockers: trimStr(params.blockers, 1500),
+      updatedBy: trimStr(params.updatedBy, 128),
+      updatedByName: trimStr(params.updatedByName, 120),
+      updatedAt: serverTimestamp(),
+    };
+
+    if (existingSnap.exists()) {
+      await updateDoc(ref, sharedFields);
+    } else {
+      await setDoc(ref, {
+        scope: 'general',
+        weekKey: params.weekKey,
+        memberId: '',
+        ...sharedFields,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveMemberWeeklyPlanDoc(params: {
+  weekKey: string;
+  memberId: string;
+  ownerEmail: string;
+  focus: string;
+  goals: string;
+  blockers: string;
+  updatedBy: string;
+  updatedByName: string;
+}): Promise<void> {
+  const docId = buildMemberPlanDocId(params.memberId, params.weekKey);
+  const path = `weeklyPlans/${docId}`;
+  const ref = doc(db, 'weeklyPlans', docId);
+  try {
+    const existingSnap = await getDoc(ref);
+    const sharedFields = {
+      ownerEmail: trimStr(params.ownerEmail, 160).toLowerCase(),
+      focus: trimStr(params.focus, 1500),
+      goals: trimStr(params.goals, 1500),
+      blockers: trimStr(params.blockers, 1500),
+      updatedBy: trimStr(params.updatedBy, 128),
+      updatedByName: trimStr(params.updatedByName, 120),
+      updatedAt: serverTimestamp(),
+    };
+
+    if (existingSnap.exists()) {
+      await updateDoc(ref, sharedFields);
+    } else {
+      await setDoc(ref, {
+        scope: 'member',
+        weekKey: params.weekKey,
+        memberId: trimStr(params.memberId, 128),
+        ...sharedFields,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }

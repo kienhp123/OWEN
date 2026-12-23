@@ -24,6 +24,8 @@ interface TopBarProps {
 
 const SECTION_LABELS: Record<NavSection, string> = {
   overview: 'Tổng quan',
+  'general-plan': 'Kế hoạch chung',
+  'personal-plan': 'Kế hoạch cá nhân',
   tasks: 'Quản lý công việc',
   projects: 'Danh sách dự án',
   team: 'Nhân sự',

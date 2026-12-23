@@ -1,7 +1,9 @@
 import React, { useRef } from 'react';
 import {
   BookOpen,
+  CalendarRange,
   CheckSquare,
+  ClipboardList,
   Download,
   FolderKanban,
   KeyRound,
@@ -69,6 +71,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     icon: React.FC<{ className?: string }>;
   }[] = [
     { id: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
+    { id: 'general-plan', label: 'Kế hoạch chung', icon: CalendarRange },
+    { id: 'personal-plan', label: 'Kế hoạch cá nhân', icon: ClipboardList },
     ...(canEditWork
       ? [
           {

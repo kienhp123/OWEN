@@ -136,6 +136,31 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidWeeklyPlan(data) {
+      return data.keys().hasAll(['scope', 'weekKey', 'memberId', 'ownerEmail', 'focus', 'goals', 'blockers', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['scope', 'weekKey', 'memberId', 'ownerEmail', 'focus', 'goals', 'blockers', 'updatedBy', 'updatedByName', 'createdAt', 'updatedAt']) &&
+        data.scope in ['general', 'member'] &&
+        data.weekKey is string && data.weekKey.size() == 8 && data.weekKey.matches('^\\d{4}-W(0[1-9]|[1-4]\\d|5[0-3])$') &&
+        data.memberId is string && data.memberId.size() <= 128 &&
+        data.ownerEmail is string && data.ownerEmail.size() <= 160 &&
+        data.focus is string && data.focus.size() <= 1500 &&
+        data.goals is string && data.goals.size() <= 1500 &&
+        data.blockers is string && data.blockers.size() <= 1500 &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 120)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isMemberOwnerOfPlan(memberId, ownerEmail) {
+      return isMember() &&
+        isValidId(memberId) &&
+        request.auth.token.email is string &&
+        exists(/databases/$(database)/documents/members/$(memberId)) &&
+        request.auth.token.email.lower() == get(/databases/$(database)/documents/members/$(memberId)).data.email.lower() &&
+        ownerEmail == request.auth.token.email.lower();
+    }
+
     // Users collection (PII isolated to owner or Admin)
     match /users/{userId} {
       allow get: if isValidId(userId) && (
@@ -306,6 +331,53 @@ service cloud.firestore {
         isAdmin() ||
         (isMember() && 'projectId' in existing() && existing().projectId != '')
       );
+    }
+
+    // Weekly plans (General editable by Admin; Personal editable by Admin or email-matched Member)
+    match /weeklyPlans/{planId} {
+      allow get: if isValidId(planId) && isAuthorizedUser();
+      allow list: if isAuthorizedUser();
+
+      allow create: if isValidId(planId) &&
+        isValidWeeklyPlan(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            incoming().scope == 'general' &&
+            incoming().memberId == '' &&
+            incoming().ownerEmail == '' &&
+            planId == 'general_' + incoming().weekKey &&
+            isAdmin()
+          ) ||
+          (
+            incoming().scope == 'member' &&
+            isValidId(incoming().memberId) &&
+            planId == 'member_' + incoming().memberId + '_' + incoming().weekKey &&
+            exists(/databases/$(database)/documents/members/$(incoming().memberId)) &&
+            (isAdmin() || isMemberOwnerOfPlan(incoming().memberId, incoming().ownerEmail))
+          )
+        );
+
+      allow update: if isValidId(planId) &&
+        isValidWeeklyPlan(incoming()) &&
+        incoming().scope == existing().scope &&
+        incoming().weekKey == existing().weekKey &&
+        incoming().memberId == existing().memberId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['ownerEmail', 'focus', 'goals', 'blockers', 'updatedBy', 'updatedByName', 'updatedAt']) &&
+        (
+          (existing().scope == 'general' && isAdmin()) ||
+          (
+            existing().scope == 'member' &&
+            (isAdmin() || isMemberOwnerOfPlan(existing().memberId, incoming().ownerEmail))
+          )
+        );
+
+      allow delete: if isValidId(planId) && isAdmin();
     }
 
     // Connection validation probe

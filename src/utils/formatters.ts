@@ -57,6 +57,134 @@ export function matchesMonthFilter(task: Task, monthFilter: string): boolean {
   return task.dueDate.startsWith(monthFilter);
 }
 
+const WEEK_KEY_REGEX = /^(\d{4})-W(0[1-9]|[1-4]\d|5[0-3])$/;
+
+function toLocalISODate(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function getWeekKeyFromDate(date: Date): string {
+  const tmp = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const dayNum = tmp.getDay() || 7; // Mon=1 .. Sun=7
+  tmp.setDate(tmp.getDate() + 4 - dayNum); // Nearest Thursday decides ISO year
+  const isoYear = tmp.getFullYear();
+  const yearStart = new Date(isoYear, 0, 1);
+  const weekNo = Math.ceil(((tmp.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  return `${isoYear}-W${String(weekNo).padStart(2, '0')}`;
+}
+
+export function getCurrentWeekKey(): string {
+  return getWeekKeyFromDate(new Date());
+}
+
+export function getWeekKeyFromDateISO(dateStr: string): string {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return getCurrentWeekKey();
+  }
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return getWeekKeyFromDate(new Date(y, m - 1, d));
+}
+
+export function getWeekDateRange(weekKey: string): {
+  startDate: string; // Monday YYYY-MM-DD
+  endDate: string;   // Sunday YYYY-MM-DD
+  isoYear: number;
+  weekNumber: number;
+} {
+  const safeKey = WEEK_KEY_REGEX.test(weekKey) ? weekKey : getCurrentWeekKey();
+  const match = safeKey.match(WEEK_KEY_REGEX)!;
+  const isoYear = Number(match[1]);
+  const weekNumber = Number(match[2]);
+
+  // Jan 4 is always in ISO week 1
+  const jan4 = new Date(isoYear, 0, 4);
+  const jan4Day = jan4.getDay() || 7;
+  const week1Monday = new Date(isoYear, 0, 4 - (jan4Day - 1));
+  const monday = new Date(
+    week1Monday.getFullYear(),
+    week1Monday.getMonth(),
+    week1Monday.getDate() + (weekNumber - 1) * 7
+  );
+  const sunday = new Date(
+    monday.getFullYear(),
+    monday.getMonth(),
+    monday.getDate() + 6
+  );
+
+  return {
+    startDate: toLocalISODate(monday),
+    endDate: toLocalISODate(sunday),
+    isoYear,
+    weekNumber,
+  };
+}
+
+export function shiftWeekKey(weekKey: string, deltaWeeks: number): string {
+  const { startDate } = getWeekDateRange(weekKey);
+  const [y, m, d] = startDate.split('-').map(Number);
+  const shifted = new Date(y, m - 1, d + deltaWeeks * 7);
+  return getWeekKeyFromDate(shifted);
+}
+
+export function formatShortDateVN(dateStr: string): string {
+  if (!dateStr) return '—';
+  const parts = dateStr.split('-');
+  if (parts.length !== 3) return dateStr;
+  return `${parts[2]}/${parts[1]}`;
+}
+
+export function formatWeekRangeVN(weekKey: string): string {
+  const { startDate, endDate } = getWeekDateRange(weekKey);
+  const startYear = startDate.slice(0, 4);
+  const endYear = endDate.slice(0, 4);
+  if (startYear === endYear) {
+    return `${formatShortDateVN(startDate)} – ${formatShortDateVN(endDate)}/${endYear}`;
+  }
+  return `${formatDateVN(startDate)} – ${formatDateVN(endDate)}`;
+}
+
+export function formatWeekLabelVN(weekKey: string): string {
+  const { isoYear, weekNumber } = getWeekDateRange(weekKey);
+  return `Tuần ${String(weekNumber).padStart(2, '0')}/${isoYear}`;
+}
+
+export function matchesWeekFilter(
+  task: Task,
+  weekKey: string,
+  includeOverdueCarried = true
+): boolean {
+  if (!task.dueDate) return false;
+  const { startDate, endDate } = getWeekDateRange(weekKey);
+  if (task.dueDate >= startDate && task.dueDate <= endDate) {
+    return true;
+  }
+  if (
+    includeOverdueCarried &&
+    task.status !== 'Hoàn thành' &&
+    task.dueDate < startDate
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function isTaskCarriedOverForWeek(task: Task, weekKey: string): boolean {
+  if (!task.dueDate || task.status === 'Hoàn thành') return false;
+  const { startDate } = getWeekDateRange(weekKey);
+  return task.dueDate < startDate;
+}
+
+export function buildGeneralPlanDocId(weekKey: string): string {
+  return `general_${weekKey}`;
+}
+
+export function buildMemberPlanDocId(memberId: string, weekKey: string): string {
+  return `member_${memberId}_${weekKey}`;
+}
+
 export function slugifyFilename(input: string): string {
   return input
     .normalize('NFD')

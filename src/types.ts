@@ -75,6 +75,23 @@ export interface ActivityNotification {
   unread: boolean;
 }
 
+export type WeeklyPlanScope = 'general' | 'member';
+
+export interface WeeklyPlan {
+  id: string;
+  scope: WeeklyPlanScope;
+  weekKey: string; // YYYY-Www (ISO week, Mon-Sun)
+  memberId: string; // '' for general, member ID for personal
+  ownerEmail: string; // '' for general, lowercased member email for personal
+  focus: string;
+  goals: string;
+  blockers: string;
+  updatedBy: string;
+  updatedByName?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface WorkspaceData {
   members: Member[];
   projects: Project[];
@@ -83,6 +100,8 @@ export interface WorkspaceData {
 
 export type NavSection =
   | 'overview'
+  | 'general-plan'
+  | 'personal-plan'
   | 'tasks'
   | 'projects'
   | 'team'

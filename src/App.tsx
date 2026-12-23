@@ -27,12 +27,15 @@ import {
   getNotificationLastSeenAt,
   getOrBootstrapUserProfile,
   markNotificationsSeen,
+  saveGeneralWeeklyPlanDoc,
+  saveMemberWeeklyPlanDoc,
   seedSampleDataIfEmpty,
   subscribeMembers,
   subscribeProjects,
   subscribeTaskCatalog,
   subscribeTasks,
   subscribeUsers,
+  subscribeWeeklyPlansForWeek,
   syncCatalogAndTaskCodes,
   updateMemberDoc,
   updateProjectDoc,
@@ -54,9 +57,11 @@ import {
   TaskTemplate,
   TaskViewMode,
   UserRole,
+  WeeklyPlan,
 } from './types';
 import {
   getCurrentMonthISO,
+  getCurrentWeekKey,
   getTodayISO,
   isTaskCodeMatchingProject,
   MEMBER_COLORS,
@@ -68,6 +73,7 @@ import { AccountsView } from './components/AccountsView';
 import { AuthGate, type AuthGateStatus } from './components/AuthGate';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { DashboardView } from './components/DashboardView';
+import { GeneralPlanView } from './components/GeneralPlanView';
 import {
   ApplyTemplatesModal,
   ConfirmModal,
@@ -77,6 +83,7 @@ import {
   TaskModal,
   TaskTemplateModal,
 } from './components/Modals';
+import { PersonalPlanView } from './components/PersonalPlanView';
 import { ProjectsView } from './components/ProjectsView';
 import { ProjectWorkspaceView } from './components/ProjectWorkspaceView';
 import { Sidebar } from './components/Sidebar';
@@ -154,6 +161,10 @@ export default function App() {
   // Navigation & UI state
   const [activeSection, setActiveSection] = useState<NavSection>('overview');
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [planWeekKey, setPlanWeekKey] = useState<string>(() => getCurrentWeekKey());
+  const [planIncludeOverdue, setPlanIncludeOverdue] = useState(true);
+  const [weeklyPlans, setWeeklyPlans] = useState<WeeklyPlan[]>([]);
+  const [loadingWeeklyPlans, setLoadingWeeklyPlans] = useState(false);
   const [tasksInitialMemberFilter, setTasksInitialMemberFilter] =
     useState<string>('all');
   const [tasksInitialStatusFilter, setTasksInitialStatusFilter] =
@@ -414,6 +425,58 @@ export default function App() {
       if (unsubUsers) unsubUsers();
     };
   }, [authStatus, currentUser, showToast]);
+
+  // Real-time subscription scoped strictly to the selected week
+  useEffect(() => {
+    if (authStatus !== 'ready' || !currentUser) {
+      setWeeklyPlans([]);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingWeeklyPlans(true);
+    const unsub = subscribeWeeklyPlansForWeek(
+      planWeekKey,
+      (list) => {
+        if (!cancelled) {
+          setWeeklyPlans(list);
+          setLoadingWeeklyPlans(false);
+        }
+      },
+      (err) => {
+        if (!cancelled) {
+          setLoadingWeeklyPlans(false);
+          showToast(
+            extractErrorMessage(
+              err,
+              'Không thể tải ghi chú kế hoạch tuần từ hệ thống.'
+            ),
+            'error'
+          );
+        }
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [authStatus, currentUser, planWeekKey, showToast]);
+
+  const generalWeeklyPlan = useMemo(
+    () => weeklyPlans.find((p) => p.scope === 'general'),
+    [weeklyPlans]
+  );
+
+  const weeklyPlansByMemberId = useMemo(() => {
+    const map = new Map<string, WeeklyPlan>();
+    weeklyPlans.forEach((p) => {
+      if (p.scope === 'member' && p.memberId) {
+        map.set(p.memberId, p);
+      }
+    });
+    return map;
+  }, [weeklyPlans]);
 
   const masterTemplates = useMemo(
     () =>
@@ -754,6 +817,61 @@ export default function App() {
     } catch (err) {
       showToast(
         extractErrorMessage(err, 'Không thể cập nhật trạng thái công việc.'),
+        'error'
+      );
+    }
+  };
+
+  const handleSaveGeneralPlan = async (draft: {
+    focus: string;
+    goals: string;
+    blockers: string;
+  }) => {
+    if (!isAdmin) return;
+    try {
+      await saveGeneralWeeklyPlanDoc({
+        weekKey: planWeekKey,
+        focus: draft.focus,
+        goals: draft.goals,
+        blockers: draft.blockers,
+        updatedBy: currentUser.id,
+        updatedByName: currentUser.name,
+      });
+      showToast('Đã lưu kế hoạch chung tuần.');
+    } catch (err) {
+      showToast(
+        extractErrorMessage(err, 'Không thể lưu kế hoạch chung tuần.'),
+        'error'
+      );
+    }
+  };
+
+  const handleSaveMemberPlan = async (
+    member: Member,
+    draft: { focus: string; goals: string; blockers: string }
+  ) => {
+    const isSelf =
+      currentUser.role === 'member' &&
+      member.email.trim().toLowerCase() === currentUser.email.trim().toLowerCase();
+    if (!isAdmin && !isSelf) return;
+    try {
+      await saveMemberWeeklyPlanDoc({
+        weekKey: planWeekKey,
+        memberId: member.id,
+        ownerEmail: member.email.trim().toLowerCase(),
+        focus: draft.focus,
+        goals: draft.goals,
+        blockers: draft.blockers,
+        updatedBy: currentUser.id,
+        updatedByName: currentUser.name,
+      });
+      showToast(`Đã lưu ghi chú kế hoạch tuần cho ${member.name}.`);
+    } catch (err) {
+      showToast(
+        extractErrorMessage(
+          err,
+          `Không thể lưu kế hoạch tuần cho ${member.name}.`
+        ),
         'error'
       );
     }
@@ -1356,6 +1474,53 @@ export default function App() {
                 onOpenTeam={handleOpenTeam}
                 onOpenTasks={handleOpenTasks}
                 onJumpToTasksWithMember={handleJumpToTasksWithMember}
+                onExportNotify={showToast}
+              />
+            )}
+
+            {activeSection === 'general-plan' && (
+              <GeneralPlanView
+                weekKey={planWeekKey}
+                onChangeWeek={setPlanWeekKey}
+                includeOverdueCarried={planIncludeOverdue}
+                onToggleOverdueCarried={() =>
+                  setPlanIncludeOverdue((prev) => !prev)
+                }
+                generalPlan={generalWeeklyPlan}
+                loadingPlans={loadingWeeklyPlans}
+                projects={sortedProjects}
+                members={members}
+                tasks={sortedTasks}
+                canEditPlan={isAdmin}
+                canEditTasks={canEditWork}
+                onSaveGeneralPlan={handleSaveGeneralPlan}
+                onChangeTaskStatus={handleChangeTaskStatus}
+                onEditTask={(task) => setTaskModalState({ open: true, task })}
+                onCreateTask={() => setTaskModalState({ open: true, task: null })}
+                onOpenProject={handleOpenProject}
+                onExportNotify={showToast}
+              />
+            )}
+
+            {activeSection === 'personal-plan' && (
+              <PersonalPlanView
+                currentUser={currentUser}
+                weekKey={planWeekKey}
+                onChangeWeek={setPlanWeekKey}
+                includeOverdueCarried={planIncludeOverdue}
+                onToggleOverdueCarried={() =>
+                  setPlanIncludeOverdue((prev) => !prev)
+                }
+                plansByMemberId={weeklyPlansByMemberId}
+                loadingPlans={loadingWeeklyPlans}
+                projects={sortedProjects}
+                members={members}
+                tasks={sortedTasks}
+                canEditTasks={canEditWork}
+                onSaveMemberPlan={handleSaveMemberPlan}
+                onChangeTaskStatus={handleChangeTaskStatus}
+                onEditTask={(task) => setTaskModalState({ open: true, task })}
+                onOpenProject={handleOpenProject}
                 onExportNotify={showToast}
               />
             )}
